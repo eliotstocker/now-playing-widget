@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent"
+    android:gravity="start|center_vertical"
+    android:orientation="horizontal"
+    android:padding="4dp">
+
+    <FrameLayout
+        android:id="@+id/slot_0"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        android:layout_marginEnd="10dp">
+
+        <FrameLayout
+            android:id="@+id/slot_0_circle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top|start">
+
+            <ImageView
+                android:id="@+id/slot_0_art"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/album_art"
+                android:scaleType="centerCrop"
+                android:src="@drawable/bg_art_placeholder" />
+
+            <ImageView
+                android:id="@+id/slot_0_play"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/play"
+                android:src="@drawable/ic_play" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/slot_0_badge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="bottom|end"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/slot_1"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        android:layout_marginEnd="10dp"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/slot_1_circle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top|start">
+
+            <ImageView
+                android:id="@+id/slot_1_art"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/album_art"
+                android:scaleType="centerCrop"
+                android:src="@drawable/bg_art_placeholder" />
+
+            <ImageView
+                android:id="@+id/slot_1_play"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/play"
+                android:src="@drawable/ic_play" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/slot_1_badge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="bottom|end"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/slot_2"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        android:layout_marginEnd="10dp"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/slot_2_circle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top|start">
+
+            <ImageView
+                android:id="@+id/slot_2_art"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/album_art"
+                android:scaleType="centerCrop"
+                android:src="@drawable/bg_art_placeholder" />
+
+            <ImageView
+                android:id="@+id/slot_2_play"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/play"
+                android:src="@drawable/ic_play" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/slot_2_badge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="bottom|end"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/slot_3"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/slot_3_circle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top|start">
+
+            <ImageView
+                android:id="@+id/slot_3_art"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/album_art"
+                android:scaleType="centerCrop"
+                android:src="@drawable/bg_art_placeholder" />
+
+            <ImageView
+                android:id="@+id/slot_3_play"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:contentDescription="@string/play"
+                android:src="@drawable/ic_play" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/slot_3_badge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="bottom|end"
+            android:contentDescription="@null"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </FrameLayout>
+</LinearLayout>

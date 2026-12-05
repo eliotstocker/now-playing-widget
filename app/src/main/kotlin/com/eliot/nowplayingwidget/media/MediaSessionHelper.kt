@@ -1,0 +1,268 @@
+package com.eliot.nowplayingwidget.media
+
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.AudioManager
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.net.Uri
+import android.provider.Settings
+import android.view.KeyEvent
+
+object MediaSessionHelper {
+    private val BITMAP_KEYS = arrayOf(
+        MediaMetadata.METADATA_KEY_ALBUM_ART,
+        MediaMetadata.METADATA_KEY_ART,
+        MediaMetadata.METADATA_KEY_DISPLAY_ICON
+    )
+
+    private val ART_URI_KEYS = arrayOf(
+        MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+        MediaMetadata.METADATA_KEY_ART_URI,
+        MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI
+    )
+
+    fun listenerComponent(context: Context): ComponentName {
+        return ComponentName(context, MediaListenerService::class.java)
+    }
+
+    fun isNotificationAccessEnabled(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(
+            context.contentResolver,
+            "enabled_notification_listeners"
+        ) ?: return false
+        val target = listenerComponent(context).flattenToString()
+        return enabled.split(':').any { entry -> entry.equals(target, ignoreCase = true) }
+    }
+
+    fun getDeduplicatedControllers(context: Context): List<MediaController> {
+        val controllers = queryActiveControllers(context)
+        if(controllers.isEmpty()) {
+            return emptyList()
+        }
+        val activeNotifPkgs = MediaListenerService.activeMediaNotificationPackages
+        val byPackage = LinkedHashMap<String, MediaController>()
+        for(controller in controllers) {
+            val pkg = controller.packageName
+            if(pkg.isNullOrBlank()) {
+                continue
+            }
+            val playback = controller.playbackState
+            if(!isPlayableController(playback?.state, playback?.actions ?: 0L, pkg, activeNotifPkgs)) {
+                continue
+            }
+            val existing = byPackage[pkg]
+            if(existing == null) {
+                byPackage[pkg] = controller
+                continue
+            }
+            val newPlaying = isActivePlaybackState(playback?.state)
+            val existingPlaying = isActivePlaybackState(existing.playbackState?.state)
+            val newHasTitle = extractTitle(controller.metadata).isNotBlank()
+            val existingHasTitle = extractTitle(existing.metadata).isNotBlank()
+            if((newPlaying && !existingPlaying) || (!existingPlaying && newHasTitle && !existingHasTitle)) {
+                byPackage[pkg] = controller
+            }
+        }
+        return byPackage.values.take(4)
+    }
+
+    fun getBestController(context: Context): MediaController? {
+        val controllers = getDeduplicatedControllers(context)
+        if(controllers.isEmpty()) {
+            return null
+        }
+        val playing = controllers.firstOrNull { controller ->
+            isActivePlaybackState(controller.playbackState?.state)
+        }
+        if(playing != null) {
+            return playing
+        }
+        val withTitle = controllers.firstOrNull { controller ->
+            extractTitle(controller.metadata).isNotBlank()
+        }
+        return withTitle ?: controllers.firstOrNull()
+    }
+
+    private fun queryActiveControllers(context: Context): List<MediaController> {
+        if(!isNotificationAccessEnabled(context)) {
+            return emptyList()
+        }
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+            ?: return emptyList()
+        return try {
+            manager.getActiveSessions(listenerComponent(context))
+        } catch(_: SecurityException) {
+            emptyList()
+        }
+    }
+
+    fun syncFromSessions(context: Context): Pair<TrackState, MediaController?> {
+        val deduped = getDeduplicatedControllers(context)
+        for(session in deduped) {
+            val sessionArt = extractArt(context, session.metadata)
+            TrackStore.savePackageArt(context, session.packageName, sessionArt)
+        }
+        TrackStore.saveSessionPackages(context, deduped.map { session -> session.packageName })
+
+        val controller = getBestController(context)
+        if(controller == null) {
+            val previous = TrackStore.load(context)
+            val stopped = previous.copy(isPlaying = false)
+            TrackStore.save(context, stopped, null)
+            return stopped to null
+        }
+
+        val metadata = controller.metadata
+        val title = extractTitle(metadata)
+        val artist = extractArtist(metadata)
+        val playing = isActivePlaybackState(controller.playbackState?.state)
+        val previous = TrackStore.load(context)
+        val art = extractArt(context, metadata)
+        val accentColor = if(art != null) {
+            extractDominantAccent(samplePixels(art))
+        } else {
+            previous.accentColor
+        }
+
+        val resolvedState = TrackState(
+            title = title.ifBlank { previous.title },
+            artist = if(title.isNotBlank()) artist else previous.artist,
+            packageName = controller.packageName ?: previous.packageName,
+            isPlaying = playing,
+            accentColor = accentColor
+        )
+        TrackStore.save(context, resolvedState, art)
+        return resolvedState to controller
+    }
+
+    fun playPackage(context: Context, packageName: String) {
+        if(packageName.isBlank()) {
+            playPause(context)
+            return
+        }
+        val target = getDeduplicatedControllers(context).firstOrNull { controller ->
+            controller.packageName == packageName
+        }
+        if(target != null) {
+            target.transportControls.play()
+            return
+        }
+        playPause(context)
+    }
+
+    fun playPause(context: Context) {
+        val controller = getBestController(context)
+        if(controller != null) {
+            val playing = isActivePlaybackState(controller.playbackState?.state)
+            if(playing) {
+                controller.transportControls.pause()
+            } else {
+                controller.transportControls.play()
+            }
+            return
+        }
+        //fall back to media key so collapsed play button can resume last player
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+        audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+    }
+
+    fun skipNext(context: Context) {
+        getBestController(context)?.transportControls?.skipToNext()
+    }
+
+    fun skipPrevious(context: Context) {
+        getBestController(context)?.transportControls?.skipToPrevious()
+    }
+
+    fun buildOpenAppPendingIntent(
+        context: Context,
+        controller: MediaController?,
+        fallbackPackage: String
+    ): PendingIntent? {
+        val sessionIntent = controller?.sessionActivity
+        if(sessionIntent != null) {
+            return sessionIntent
+        }
+        val pkg = controller?.packageName ?: fallbackPackage
+        if(pkg.isBlank()) {
+            return null
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return null
+        return PendingIntent.getActivity(
+            context,
+            pkg.hashCode(),
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun extractTitle(metadata: MediaMetadata?): String {
+        if(metadata == null) {
+            return ""
+        }
+        val displayTitle = metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        if(!displayTitle.isNullOrBlank()) {
+            return displayTitle.trim()
+        }
+        return metadata.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim() ?: ""
+    }
+
+    private fun extractArtist(metadata: MediaMetadata?): String {
+        if(metadata == null) {
+            return ""
+        }
+        val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)
+        if(!artist.isNullOrBlank()) {
+            return artist.trim()
+        }
+        val albumArtist = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+        if(!albumArtist.isNullOrBlank()) {
+            return albumArtist.trim()
+        }
+        return metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim() ?: ""
+    }
+
+    private fun extractArt(context: Context, metadata: MediaMetadata?): Bitmap? {
+        if(metadata == null) {
+            return null
+        }
+        for(key in BITMAP_KEYS) {
+            val bitmap = metadata.getBitmap(key)
+            if(bitmap != null && !bitmap.isRecycled) {
+                return bitmap
+            }
+        }
+        for(key in ART_URI_KEYS) {
+            val rawUri = metadata.getString(key)
+            if(rawUri.isNullOrBlank()) {
+                continue
+            }
+            val uri = Uri.parse(rawUri)
+            val scheme = uri.scheme?.lowercase()
+            if(scheme != "content" && scheme != "file") {
+                continue
+            }
+            val decoded = decodeUriBitmap(context, uri)
+            if(decoded != null) {
+                return decoded
+            }
+        }
+        return null
+    }
+
+    private fun decodeUriBitmap(context: Context, uri: Uri): Bitmap? {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        } catch(_: Exception) {
+            null
+        }
+    }
+}
