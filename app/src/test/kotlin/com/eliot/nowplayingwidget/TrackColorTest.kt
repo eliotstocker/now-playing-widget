@@ -104,10 +104,12 @@ class TrackColorTest {
         assertEquals(0xE6, (darkWallpaperPalette.primaryBg ushr 24) and 0xFF)
         assertEquals(0xFF141414.toInt(), darkWallpaperPalette.primaryIcon)
         assertEquals(0x8C, (darkWallpaperPalette.secondaryBg ushr 24) and 0xFF)
+        assertEquals(0xD9, (darkWallpaperPalette.progressTrackBg ushr 24) and 0xFF)
 
         assertEquals(0xE6, (lightWallpaperPalette.primaryBg ushr 24) and 0xFF)
         assertEquals(COLOR_WHITE, lightWallpaperPalette.primaryIcon)
         assertEquals(0xA6, (lightWallpaperPalette.secondaryBg ushr 24) and 0xFF)
+        assertEquals(0xD9, (lightWallpaperPalette.progressTrackBg ushr 24) and 0xFF)
     }
 
     @Test
@@ -145,23 +147,27 @@ class TrackColorTest {
             primaryIcon = 0xFF112233.toInt(),
             secondaryBg = 0xFF223344.toInt(),
             secondaryIcon = 0xFFDDEEFF.toInt(),
-            darkText = false
+            darkText = false,
+            progressTrackBg = 0xFF443355.toInt()
         )
         assertEquals(0xE6AABBCC.toInt(), darkModePalette.primaryBg)
         assertEquals(0xFF112233.toInt(), darkModePalette.primaryIcon)
         assertEquals(0xA6223344.toInt(), darkModePalette.secondaryBg)
         assertEquals(0xFFDDEEFF.toInt(), darkModePalette.secondaryIcon)
+        assertEquals(0xD9443355.toInt(), darkModePalette.progressTrackBg)
 
         val lightModePalette = buildMaterialYouPalette(
             primaryBg = 0xFF335577.toInt(),
             primaryIcon = 0xFFFFFFFF.toInt(),
             secondaryBg = 0xFFDDEEFF.toInt(),
             secondaryIcon = 0xFF112233.toInt(),
-            darkText = true
+            darkText = true,
+            progressTrackBg = 0xFFEEDDFF.toInt()
         )
         assertEquals(0xE6335577.toInt(), lightModePalette.primaryBg)
         assertEquals(0xFFFFFFFF.toInt(), lightModePalette.primaryIcon)
         assertEquals(0xCCDDEEFF.toInt(), lightModePalette.secondaryBg)
         assertEquals(0xFF112233.toInt(), lightModePalette.secondaryIcon)
+        assertEquals(0xD9EEDDFF.toInt(), lightModePalette.progressTrackBg)
     }
 }

@@ -19,7 +19,8 @@ data class ExpressivePalette(
     val primaryBg: Int,
     val primaryIcon: Int,
     val secondaryBg: Int,
-    val secondaryIcon: Int
+    val secondaryIcon: Int,
+    val progressTrackBg: Int
 )
 
 fun extractDominantAccent(pixels: IntArray): Int {
@@ -102,11 +103,17 @@ fun buildExpressivePalette(accentColor: Int, darkText: Boolean): ExpressivePalet
         } else {
             scaleAccentValue(accentColor, 0xE6, 0.45f, 0.78f, 0.96f)
         }
+        val trackColor = if(accentColor == COLOR_WHITE) {
+            0xD9555555.toInt()
+        } else {
+            scaleAccentValue(accentColor, 0xD9, 0.35f, 0.70f, 0.48f)
+        }
         return ExpressivePalette(
             primaryBg = primaryBg,
             primaryIcon = 0xFF141414.toInt(),
             secondaryBg = blendRgb(0xFF1E1E1E.toInt(), accentColor, 0.25f, 0x8C),
-            secondaryIcon = tintTitleColor(accentColor, darkText = false)
+            secondaryIcon = tintTitleColor(accentColor, darkText = false),
+            progressTrackBg = trackColor
         )
     }
 
@@ -115,11 +122,17 @@ fun buildExpressivePalette(accentColor: Int, darkText: Boolean): ExpressivePalet
     } else {
         scaleAccentValue(accentColor, 0xE6, 0.45f, 0.80f, 0.30f)
     }
+    val trackColor = if(accentColor == COLOR_WHITE) {
+        0xD9CCCCCC.toInt()
+    } else {
+        blendRgb(COLOR_WHITE, accentColor, 0.42f, 0xD9)
+    }
     return ExpressivePalette(
         primaryBg = primaryBg,
         primaryIcon = COLOR_WHITE,
         secondaryBg = blendRgb(COLOR_WHITE, accentColor, 0.18f, 0xA6),
-        secondaryIcon = tintTitleColor(accentColor, darkText = true)
+        secondaryIcon = tintTitleColor(accentColor, darkText = true),
+        progressTrackBg = trackColor
     )
 }
 
@@ -132,14 +145,17 @@ fun buildMaterialYouPalette(
     primaryIcon: Int,
     secondaryBg: Int,
     secondaryIcon: Int,
-    darkText: Boolean
+    darkText: Boolean,
+    progressTrackBg: Int = secondaryBg
 ): ExpressivePalette {
     val secondaryAlpha = if(darkText) 0xCC else 0xA6
+    val trackAlpha = 0xD9
     return ExpressivePalette(
         primaryBg = withAlpha(primaryBg, 0xE6),
         primaryIcon = primaryIcon,
         secondaryBg = withAlpha(secondaryBg, secondaryAlpha),
-        secondaryIcon = secondaryIcon
+        secondaryIcon = secondaryIcon,
+        progressTrackBg = withAlpha(progressTrackBg, trackAlpha)
     )
 }
 
@@ -157,7 +173,8 @@ fun loadMaterialYouPalette(
             primaryIcon = context.getColor(android.R.color.system_accent1_800),
             secondaryBg = context.getColor(android.R.color.system_neutral1_800),
             secondaryIcon = context.getColor(android.R.color.system_accent1_100),
-            darkText = false
+            darkText = false,
+            progressTrackBg = context.getColor(android.R.color.system_accent3_500)
         )
     }
     return buildMaterialYouPalette(
@@ -165,7 +182,8 @@ fun loadMaterialYouPalette(
         primaryIcon = context.getColor(android.R.color.system_neutral1_0),
         secondaryBg = context.getColor(android.R.color.system_accent2_100),
         secondaryIcon = context.getColor(android.R.color.system_accent1_800),
-        darkText = true
+        darkText = true,
+        progressTrackBg = context.getColor(android.R.color.system_accent3_300)
     )
 }
 

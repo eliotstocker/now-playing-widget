@@ -26,6 +26,15 @@ object MediaSessionHelper {
         MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI
     )
 
+    private val PLACEHOLDER_LABELS = setOf(
+        "now playing",
+        "playing",
+        "paused",
+        "casting",
+        "buffering",
+        "loading"
+    )
+
     fun listenerComponent(context: Context): ComponentName {
         return ComponentName(context, MediaListenerService::class.java)
     }
@@ -118,9 +127,23 @@ object MediaSessionHelper {
         }
 
         val metadata = controller.metadata
-        val title = extractTitle(metadata)
-        val artist = extractArtist(metadata)
-        val playing = isActivePlaybackState(controller.playbackState?.state)
+        val playback = controller.playbackState
+        val notifText = MediaListenerService.activeMediaNotificationTextByToken[controller.sessionToken]
+            ?: MediaListenerService.activeMediaNotificationTextByPackage[controller.packageName]
+        val title = extractTitle(metadata).ifBlank { resolveNotificationTitle(notifText) }
+        val artist = extractArtist(metadata, title).ifBlank {
+            if(notifText != null) {
+                resolveNotificationSecondaryText(
+                    title = title,
+                    notifTitle = notifText.title,
+                    notifText = notifText.text,
+                    notifSubText = notifText.subText
+                )
+            } else {
+                ""
+            }
+        }
+        val playing = isActivePlaybackState(playback?.state)
         val previous = TrackStore.load(context)
         val art = extractArt(context, metadata)
         val accentColor = if(art != null) {
@@ -128,13 +151,21 @@ object MediaSessionHelper {
         } else {
             previous.accentColor
         }
+        val durationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+        val positionMs = playback?.position?.coerceAtLeast(0L) ?: 0L
+        val playbackSpeed = playback?.playbackSpeed ?: 1f
+        val positionUpdatedAtMs = playback?.lastPositionUpdateTime ?: 0L
 
         val resolvedState = TrackState(
             title = title.ifBlank { previous.title },
             artist = if(title.isNotBlank()) artist else previous.artist,
             packageName = controller.packageName ?: previous.packageName,
             isPlaying = playing,
-            accentColor = accentColor
+            accentColor = accentColor,
+            durationMs = durationMs,
+            positionMs = positionMs,
+            playbackSpeed = playbackSpeed,
+            positionUpdatedAtMs = positionUpdatedAtMs
         )
         TrackStore.save(context, resolvedState, art)
         return resolvedState to controller
@@ -213,19 +244,107 @@ object MediaSessionHelper {
         return metadata.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim() ?: ""
     }
 
-    private fun extractArtist(metadata: MediaMetadata?): String {
+    private fun extractArtist(metadata: MediaMetadata?, title: String = ""): String {
         if(metadata == null) {
             return ""
         }
-        val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)
-        if(!artist.isNullOrBlank()) {
-            return artist.trim()
+        return resolveSecondaryText(
+            title = title,
+            artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST),
+            albumArtist = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
+            displaySubtitle = metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
+            album = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM),
+            displayDescription = metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION),
+            altTitle = metadata.getString(MediaMetadata.METADATA_KEY_TITLE)
+        )
+    }
+
+    internal fun resolveSecondaryText(
+        title: String,
+        artist: String?,
+        albumArtist: String?,
+        displaySubtitle: String?,
+        album: String?,
+        displayDescription: String?,
+        altTitle: String? = null
+    ): String {
+        val primaryCandidates = listOf(artist, albumArtist, displaySubtitle)
+        for(candidate in primaryCandidates) {
+            val trimmed = candidate?.trim()
+            if(!trimmed.isNullOrEmpty() && !isPlaceholderText(trimmed)) {
+                return trimmed
+            }
         }
-        val albumArtist = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-        if(!albumArtist.isNullOrBlank()) {
-            return albumArtist.trim()
+        val trimmedTitle = title.trim()
+        val fallbackCandidates = listOf(album, displayDescription, altTitle)
+        for(candidate in fallbackCandidates) {
+            val trimmed = candidate?.trim()
+            if(!trimmed.isNullOrEmpty()
+                && !trimmed.equals(trimmedTitle, ignoreCase = true)
+                && !isPlaceholderText(trimmed)
+            ) {
+                return trimmed
+            }
         }
-        return metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.trim() ?: ""
+        return ""
+    }
+
+    internal fun resolveNotificationTitle(notifText: NotificationMediaText?): String {
+        if(notifText == null) {
+            return ""
+        }
+        val candidates = listOf(notifText.title, notifText.text, notifText.subText)
+        for(candidate in candidates) {
+            val trimmed = candidate.trim()
+            if(trimmed.isNotEmpty() && !isPlaceholderText(trimmed)) {
+                return trimmed
+            }
+        }
+        return notifText.title.trim()
+    }
+
+    internal fun resolveNotificationSecondaryText(
+        title: String,
+        notifTitle: String?,
+        notifText: String?,
+        notifSubText: String?
+    ): String {
+        val trimmedTitle = title.trim()
+        val tTitle = notifTitle?.trim().orEmpty()
+        val tText = notifText?.trim().orEmpty()
+        val tSub = notifSubText?.trim().orEmpty()
+
+        val isUsable = { value: String ->
+            value.isNotEmpty()
+                && !value.equals(trimmedTitle, ignoreCase = true)
+                && !isPlaceholderText(value)
+        }
+
+        if(isUsable(tTitle) && isUsable(tText)) {
+            if(tText.contains(trimmedTitle, ignoreCase = true)
+                && !tTitle.contains(trimmedTitle, ignoreCase = true)
+            ) {
+                return tTitle
+            }
+            if(tTitle.contains(trimmedTitle, ignoreCase = true)
+                && !tText.contains(trimmedTitle, ignoreCase = true)
+            ) {
+                return tText
+            }
+            return tText
+        }
+
+        val candidates = listOf(tText, tTitle, tSub)
+        for(candidate in candidates) {
+            if(isUsable(candidate)) {
+                return candidate
+            }
+        }
+        return ""
+    }
+
+    private fun isPlaceholderText(value: String): Boolean {
+        return PLACEHOLDER_LABELS.contains(value.trim().lowercase())
     }
 
     private fun extractArt(context: Context, metadata: MediaMetadata?): Bitmap? {

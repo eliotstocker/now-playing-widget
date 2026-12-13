@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,12 +69,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.eliot.nowplayingwidget.media.COLOR_WHITE
 import com.eliot.nowplayingwidget.media.ControlColorMode
+import com.eliot.nowplayingwidget.media.ExpressivePalette
 import com.eliot.nowplayingwidget.media.MediaSessionHelper
 import com.eliot.nowplayingwidget.media.TextToneMode
 import com.eliot.nowplayingwidget.media.TrackState
 import com.eliot.nowplayingwidget.media.TrackStore
 import com.eliot.nowplayingwidget.media.WallpaperSnapshot
 import com.eliot.nowplayingwidget.media.buildExpressivePalette
+import com.eliot.nowplayingwidget.media.computeProgressPermille
 import com.eliot.nowplayingwidget.media.inspectWallpaper
 import com.eliot.nowplayingwidget.media.isSystemLightMode
 import com.eliot.nowplayingwidget.media.isWallpaperBrightnessLight
@@ -81,11 +86,16 @@ import com.eliot.nowplayingwidget.media.tintArtistColor
 import com.eliot.nowplayingwidget.media.tintTitleColor
 import com.eliot.nowplayingwidget.ui.theme.NowPlayingWidgetTheme
 import com.eliot.nowplayingwidget.widget.ArtShape
+import com.eliot.nowplayingwidget.widget.MAX_PROGRESS_HEIGHT_DP
+import com.eliot.nowplayingwidget.widget.MIN_PROGRESS_HEIGHT_DP
 import com.eliot.nowplayingwidget.widget.NowPlayingWidgetProvider
 import com.eliot.nowplayingwidget.widget.resolveArtSizeDp
 import com.eliot.nowplayingwidget.widget.resolveArtistTextSp
 import com.eliot.nowplayingwidget.widget.resolveBadgeSizeDp
+import com.eliot.nowplayingwidget.widget.resolvePausedArtSizeDp
 import com.eliot.nowplayingwidget.widget.resolvePlayIconSizeDp
+import com.eliot.nowplayingwidget.widget.resolveProgressHeightDp
+import com.eliot.nowplayingwidget.widget.resolveTallArtSizeDp
 import com.eliot.nowplayingwidget.widget.resolveTitleTextSp
 import kotlin.math.roundToInt
 
@@ -139,6 +149,7 @@ private fun SetupScreen(
     val threshold by TrackStore.thresholdFlow.collectAsStateWithLifecycle()
     val textScale by TrackStore.textSizeScaleFlow.collectAsStateWithLifecycle()
     val artScale by TrackStore.artSizeScaleFlow.collectAsStateWithLifecycle()
+    val progressHeightDp by TrackStore.progressHeightDpFlow.collectAsStateWithLifecycle()
     val artShape by TrackStore.artShapeFlow.collectAsStateWithLifecycle()
     val controlColorMode by TrackStore.controlColorModeFlow.collectAsStateWithLifecycle()
 
@@ -151,6 +162,7 @@ private fun SetupScreen(
             TrackStore.loadWallpaperThreshold(context)
             TrackStore.loadTextSizeScale(context)
             TrackStore.loadArtSizeScale(context)
+            TrackStore.loadProgressHeightDp(context)
             TrackStore.loadArtShape(context)
             TrackStore.loadControlColorMode(context)
             MediaSessionHelper.syncFromSessions(context)
@@ -198,6 +210,7 @@ private fun SetupScreen(
                 systemLight = systemLight,
                 textScale = textScale,
                 artScale = artScale,
+                progressHeightDp = progressHeightDp,
                 artShape = artShape,
                 controlColorMode = controlColorMode
             )
@@ -239,6 +252,21 @@ private fun SetupScreen(
                             NowPlayingWidgetProvider.updateAll(context)
                         },
                         valueRange = 0.70f..1.50f
+                    )
+                    Text(
+                        text = "Progress bar height: ${progressHeightDp}dp",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Slider(
+                        value = progressHeightDp.toFloat(),
+                        onValueChange = { next ->
+                            TrackStore.saveProgressHeightDp(context, next.roundToInt())
+                        },
+                        onValueChangeFinished = {
+                            NowPlayingWidgetProvider.updateAll(context)
+                        },
+                        valueRange = MIN_PROGRESS_HEIGHT_DP.toFloat()..MAX_PROGRESS_HEIGHT_DP.toFloat(),
+                        steps = MAX_PROGRESS_HEIGHT_DP - MIN_PROGRESS_HEIGHT_DP - 1
                     )
                     Text(
                         text = "Album art shape",
@@ -390,6 +418,12 @@ private fun SetupScreen(
     }
 }
 
+private enum class PreviewMode {
+    ONE_ROW,
+    TWO_ROW,
+    PAUSED
+}
+
 @Composable
 private fun WidgetLivePreviewCard(
     trackState: TrackState,
@@ -399,11 +433,12 @@ private fun WidgetLivePreviewCard(
     systemLight: Boolean,
     textScale: Float,
     artScale: Float,
+    progressHeightDp: Int,
     artShape: ArtShape,
     controlColorMode: ControlColorMode
 ) {
     val context = LocalContext.current
-    var previewPaused by remember { mutableStateOf(false) }
+    var previewMode by remember { mutableStateOf(PreviewMode.ONE_ROW) }
 
     val wallpaperIsLight = isWallpaperBrightnessLight(
         wallpaperSnapshot.luminance,
@@ -412,7 +447,11 @@ private fun WidgetLivePreviewCard(
         systemLight
     )
     val useDarkText = shouldUseDarkText(toneMode, wallpaperIsLight)
-    val artSizeDp = resolveArtSizeDp(0, artScale)
+    val artSizeDp = when(previewMode) {
+        PreviewMode.ONE_ROW -> resolveArtSizeDp(0, artScale)
+        PreviewMode.TWO_ROW -> resolveTallArtSizeDp(200, artScale)
+        PreviewMode.PAUSED -> resolvePausedArtSizeDp(artScale)
+    }
     val badgeSizeDp = resolveBadgeSizeDp(artSizeDp)
     val playIconSizeDp = resolvePlayIconSizeDp(artSizeDp)
 
@@ -435,6 +474,11 @@ private fun WidgetLivePreviewCard(
         offset = Offset(0f, 1f),
         blurRadius = 3f
     )
+    val minStageHeightDp = if(previewMode == PreviewMode.TWO_ROW) {
+        (artSizeDp + 28).coerceAtLeast(148)
+    } else {
+        (artSizeDp + 24).coerceAtLeast(84)
+    }
 
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -452,25 +496,29 @@ private fun WidgetLivePreviewCard(
                     fontWeight = FontWeight.SemiBold
                 )
                 OptionRow(
-                    options = listOf(false to "Playing", true to "Paused"),
-                    selected = previewPaused,
-                    spacing = 6.dp,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) { paused ->
-                    previewPaused = paused
+                    options = listOf(
+                        PreviewMode.ONE_ROW to "1-Row",
+                        PreviewMode.TWO_ROW to "2-Row",
+                        PreviewMode.PAUSED to "Paused"
+                    ),
+                    selected = previewMode,
+                    spacing = 5.dp,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp)
+                ) { mode ->
+                    previewMode = mode
                 }
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = (artSizeDp + 24).coerceAtLeast(84).dp)
+                    .heightIn(min = minStageHeightDp.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Brush.horizontalGradient(stageColors))
                     .padding(12.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if(!previewPaused) {
+                if(previewMode != PreviewMode.PAUSED) {
                     val artBitmap = remember(artShape, trackState.title, trackState.packageName) {
                         TrackStore.loadArt(context)
                             ?: TrackStore.loadPlaceholderArt(artShape, dimmed = false)
@@ -478,12 +526,13 @@ private fun WidgetLivePreviewCard(
                     val badgeBitmap = remember(trackState.packageName) {
                         TrackStore.loadAppBadge(context, trackState.packageName)
                     }
+                    val containerPad = if(previewMode == PreviewMode.TWO_ROW) 4 else 2
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.size((artSizeDp + 2).dp)) {
+                        Box(modifier = Modifier.size((artSizeDp + containerPad).dp)) {
                             Image(
                                 bitmap = artBitmap.asImageBitmap(),
                                 contentDescription = null,
@@ -503,75 +552,97 @@ private fun WidgetLivePreviewCard(
                             }
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 10.dp, end = 8.dp)
-                        ) {
-                            Text(
-                                text = trackState.title.ifBlank { "Now Playing" },
-                                color = Color(tintTitleColor(trackState.accentColor, useDarkText)),
-                                fontSize = resolveTitleTextSp(textScale).sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(shadow = textShadow)
+                        if(previewMode == PreviewMode.ONE_ROW) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 10.dp, end = 8.dp)
+                            ) {
+                                Text(
+                                    text = trackState.title.ifBlank { "Now Playing" },
+                                    color = Color(tintTitleColor(trackState.accentColor, useDarkText)),
+                                    fontSize = resolveTitleTextSp(textScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(shadow = textShadow)
+                                )
+                                Text(
+                                    text = trackState.artist.ifBlank { "Sample Artist" },
+                                    color = Color(tintArtistColor(trackState.accentColor, useDarkText)),
+                                    fontSize = resolveArtistTextSp(textScale).sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(shadow = textShadow)
+                                )
+                            }
+                            PreviewExpressiveControls(
+                                palette = palette,
+                                secondarySize = 34.dp,
+                                primarySize = 42.dp,
+                                secondaryIconSize = 20.dp,
+                                primaryIconSize = 24.dp,
+                                spacing = 8.dp
                             )
-                            Text(
-                                text = trackState.artist.ifBlank { "Sample Artist" },
-                                color = Color(tintArtistColor(trackState.accentColor, useDarkText)),
-                                fontSize = resolveArtistTextSp(textScale).sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(shadow = textShadow)
+                        } else {
+                            val permille = computeProgressPermille(
+                                trackState,
+                                SystemClock.elapsedRealtime()
                             )
-                        }
+                            val progressFraction = if(permille >= 0) permille / 1000f else 0.42f
+                            val trackBg = Color(palette.progressTrackBg)
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
+                            Column(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(palette.secondaryBg)),
-                                contentAlignment = Alignment.Center
+                                    .weight(1f)
+                                    .padding(start = 14.dp, end = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Image(
-                                    painter = painterResource(R.drawable.ic_skip_previous),
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(Color(palette.secondaryIcon)),
-                                    modifier = Modifier.size(20.dp)
+                                Text(
+                                    text = trackState.title.ifBlank { "Now Playing" },
+                                    color = Color(tintTitleColor(trackState.accentColor, useDarkText)),
+                                    fontSize = resolveTitleTextSp(textScale).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    style = TextStyle(shadow = textShadow)
                                 )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(palette.primaryBg)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(R.drawable.ic_pause),
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(Color(palette.primaryIcon)),
-                                    modifier = Modifier.size(24.dp)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = trackState.artist.ifBlank { "Sample Artist" },
+                                    color = Color(tintArtistColor(trackState.accentColor, useDarkText)),
+                                    fontSize = resolveArtistTextSp(textScale).sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    style = TextStyle(shadow = textShadow)
                                 )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(palette.secondaryBg)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(R.drawable.ic_skip_next),
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(Color(palette.secondaryIcon)),
-                                    modifier = Modifier.size(20.dp)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                PreviewExpressiveControls(
+                                    palette = palette,
+                                    secondarySize = 38.dp,
+                                    primarySize = 48.dp,
+                                    secondaryIconSize = 22.dp,
+                                    primaryIconSize = 26.dp,
+                                    spacing = 16.dp
                                 )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(resolveProgressHeightDp(progressHeightDp).dp)
+                                        .clip(CircleShape)
+                                        .background(trackBg)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(Color(palette.primaryBg))
+                                    )
+                                }
                             }
                         }
                     }
@@ -628,6 +699,64 @@ private fun WidgetLivePreviewCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PreviewExpressiveControls(
+    palette: ExpressivePalette,
+    secondarySize: Dp,
+    primarySize: Dp,
+    secondaryIconSize: Dp,
+    primaryIconSize: Dp,
+    spacing: Dp
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(secondarySize)
+                .clip(CircleShape)
+                .background(Color(palette.secondaryBg)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_skip_previous),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(Color(palette.secondaryIcon)),
+                modifier = Modifier.size(secondaryIconSize)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(primarySize)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(palette.primaryBg)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_pause),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(Color(palette.primaryIcon)),
+                modifier = Modifier.size(primaryIconSize)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(secondarySize)
+                .clip(CircleShape)
+                .background(Color(palette.secondaryBg)),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_skip_next),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(Color(palette.secondaryIcon)),
+                modifier = Modifier.size(secondaryIconSize)
+            )
         }
     }
 }

@@ -6,10 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.media.session.MediaController
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -20,6 +22,7 @@ import com.eliot.nowplayingwidget.media.MediaSessionHelper
 import com.eliot.nowplayingwidget.media.TrackState
 import com.eliot.nowplayingwidget.media.TrackStore
 import com.eliot.nowplayingwidget.media.buildExpressivePalette
+import com.eliot.nowplayingwidget.media.computeProgressPermille
 import com.eliot.nowplayingwidget.media.isWallpaperLight
 import com.eliot.nowplayingwidget.media.loadMaterialYouPalette
 import com.eliot.nowplayingwidget.media.shouldUseDarkText
@@ -98,20 +101,38 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
     ): RemoteViews {
         val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
         val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+        val rowSpan = options.getInt(OPTION_SEM_ROW_SPAN, 0)
         val artScale = TrackStore.loadArtSizeScale(context)
         val artShape = TrackStore.loadArtShape(context)
-        val artSizeDp = resolveArtSizeDp(heightDp, artScale)
+        val pausedArtSizeDp = resolvePausedArtSizeDp(artScale)
 
         if(!hasAccess) {
-            return buildSetupCollapsedViews(context, state.packageName, artSizeDp, artShape)
+            return buildSetupCollapsedViews(context, state.packageName, pausedArtSizeDp, artShape)
         }
 
         val mode = resolveLayoutMode(state.isPlaying, widthDp)
         if(mode == WidgetLayoutMode.COLLAPSED) {
-            return buildCollapsedViews(context, state.packageName, widthDp, artSizeDp, artShape)
+            return buildCollapsedViews(context, state.packageName, widthDp, pausedArtSizeDp, artShape)
         }
 
-        return buildExpandedViews(context, mode, state, controller, art, artSizeDp, artShape)
+        val useTallLayout = isTallLayout(heightDp, rowSpan)
+            && mode != WidgetLayoutMode.COMPACT_PLAYING
+        val playingArtSizeDp = if(useTallLayout) {
+            resolveTallArtSizeDp(heightDp, artScale)
+        } else {
+            resolveArtSizeDp(heightDp, artScale)
+        }
+        return buildExpandedViews(
+            context = context,
+            mode = mode,
+            useTallLayout = useTallLayout,
+            widthDp = widthDp,
+            state = state,
+            controller = controller,
+            art = art,
+            artSizeDp = playingArtSizeDp,
+            artShape = artShape
+        )
     }
 
     private fun buildSetupCollapsedViews(
@@ -191,6 +212,8 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
     private fun buildExpandedViews(
         context: Context,
         mode: WidgetLayoutMode,
+        useTallLayout: Boolean,
+        widthDp: Int,
         state: TrackState,
         controller: MediaController?,
         art: Bitmap?,
@@ -202,14 +225,16 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             TrackStore.loadToneMode(context),
             isWallpaperLight(context, threshold)
         )
-        val layoutRes = if(useDarkText) {
-            R.layout.widget_now_playing_expanded_dark
-        } else {
-            R.layout.widget_now_playing_expanded
+        val layoutRes = when {
+            useTallLayout && useDarkText -> R.layout.widget_now_playing_tall_dark
+            useTallLayout -> R.layout.widget_now_playing_tall
+            useDarkText -> R.layout.widget_now_playing_expanded_dark
+            else -> R.layout.widget_now_playing_expanded
         }
         val views = RemoteViews(context.packageName, layoutRes)
         val badgeSizeDp = resolveBadgeSizeDp(artSizeDp)
-        applyViewSquareSize(views, R.id.art_container, artSizeDp + 2)
+        val containerPaddingDp = if(useTallLayout) 4 else 2
+        applyViewSquareSize(views, R.id.art_container, artSizeDp + containerPaddingDp)
         applyViewSquareSize(views, R.id.album_art, artSizeDp)
         applyViewSquareSize(views, R.id.app_icon_badge, badgeSizeDp)
         applyAlbumArt(views, R.id.album_art, art, artShape, dimmed = false)
@@ -237,23 +262,32 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.track_artist, tintArtistColor(state.accentColor, useDarkText))
         }
 
-        when(mode) {
-            WidgetLayoutMode.COMPACT_PLAYING -> {
-                views.setViewVisibility(R.id.track_info, View.GONE)
-                views.setViewVisibility(R.id.btn_prev, View.GONE)
-                views.setViewVisibility(R.id.btn_next, View.GONE)
+        if(useTallLayout) {
+            views.setViewVisibility(R.id.track_info, View.VISIBLE)
+            views.setViewVisibility(R.id.btn_next, View.VISIBLE)
+            views.setViewVisibility(
+                R.id.btn_prev,
+                if(widthDp in 150..189) View.GONE else View.VISIBLE
+            )
+        } else {
+            when(mode) {
+                WidgetLayoutMode.COMPACT_PLAYING -> {
+                    views.setViewVisibility(R.id.track_info, View.GONE)
+                    views.setViewVisibility(R.id.btn_prev, View.GONE)
+                    views.setViewVisibility(R.id.btn_next, View.GONE)
+                }
+                WidgetLayoutMode.MEDIUM_PLAYING -> {
+                    views.setViewVisibility(R.id.track_info, View.VISIBLE)
+                    views.setViewVisibility(R.id.btn_prev, View.GONE)
+                    views.setViewVisibility(R.id.btn_next, View.VISIBLE)
+                }
+                WidgetLayoutMode.FULL_PLAYING -> {
+                    views.setViewVisibility(R.id.track_info, View.VISIBLE)
+                    views.setViewVisibility(R.id.btn_prev, View.VISIBLE)
+                    views.setViewVisibility(R.id.btn_next, View.VISIBLE)
+                }
+                WidgetLayoutMode.COLLAPSED -> Unit
             }
-            WidgetLayoutMode.MEDIUM_PLAYING -> {
-                views.setViewVisibility(R.id.track_info, View.VISIBLE)
-                views.setViewVisibility(R.id.btn_prev, View.GONE)
-                views.setViewVisibility(R.id.btn_next, View.VISIBLE)
-            }
-            WidgetLayoutMode.FULL_PLAYING -> {
-                views.setViewVisibility(R.id.track_info, View.VISIBLE)
-                views.setViewVisibility(R.id.btn_prev, View.VISIBLE)
-                views.setViewVisibility(R.id.btn_next, View.VISIBLE)
-            }
-            WidgetLayoutMode.COLLAPSED -> Unit
         }
 
         val palette = when(TrackStore.loadControlColorMode(context)) {
@@ -274,6 +308,16 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
         views.setInt(R.id.btn_play_pause_icon, "setColorFilter", palette.primaryIcon)
         views.setInt(R.id.btn_next_bg, "setColorFilter", palette.secondaryBg)
         views.setInt(R.id.btn_next_icon, "setColorFilter", palette.secondaryIcon)
+
+        if(useTallLayout) {
+            applyProgressBar(
+                views = views,
+                state = state,
+                fillColor = palette.primaryBg,
+                trackColor = palette.progressTrackBg,
+                heightDp = TrackStore.loadProgressHeightDp(context)
+            )
+        }
 
         views.setOnClickPendingIntent(
             R.id.btn_prev,
@@ -298,6 +342,39 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.track_info, openAppIntent)
         }
         return views
+    }
+
+    private fun applyProgressBar(
+        views: RemoteViews,
+        state: TrackState,
+        fillColor: Int,
+        trackColor: Int,
+        heightDp: Int
+    ) {
+        val permille = computeProgressPermille(state, SystemClock.elapsedRealtime())
+        if(permille < 0) {
+            views.setViewVisibility(R.id.track_progress, View.GONE)
+            return
+        }
+        views.setViewVisibility(R.id.track_progress, View.VISIBLE)
+        views.setProgressBar(R.id.track_progress, PROGRESS_MAX, permille, false)
+        if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            views.setViewLayoutHeight(
+                R.id.track_progress,
+                resolveProgressHeightDp(heightDp).toFloat(),
+                TypedValue.COMPLEX_UNIT_DIP
+            )
+            views.setColorStateList(
+                R.id.track_progress,
+                "setProgressTintList",
+                ColorStateList.valueOf(fillColor)
+            )
+            views.setColorStateList(
+                R.id.track_progress,
+                "setProgressBackgroundTintList",
+                ColorStateList.valueOf(trackColor)
+            )
+        }
     }
 
     private fun applyAlbumArt(
@@ -373,6 +450,8 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
         const val ACTION_PREV = "com.eliot.nowplayingwidget.ACTION_PREV"
         const val EXTRA_PACKAGE_NAME = "package_name"
 
+        private const val OPTION_SEM_ROW_SPAN = "semAppWidgetRowSpan"
+        private const val PROGRESS_MAX = 1000
         private const val REQ_PLAY_PAUSE = 100
         private const val REQ_NEXT = 101
         private const val REQ_PREV = 102
@@ -386,6 +465,36 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             CollapsedSlotIds(R.id.slot_3, R.id.slot_3_circle, R.id.slot_3_art, R.id.slot_3_play, R.id.slot_3_badge)
         )
 
+        fun hasTallWidget(context: Context): Boolean {
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, NowPlayingWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            for(id in ids) {
+                if(isWidgetTall(manager.getAppWidgetOptions(id))) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun updateProgressOnly(context: Context, state: TrackState) {
+            val permille = computeProgressPermille(state, SystemClock.elapsedRealtime())
+            if(permille < 0) {
+                return
+            }
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, NowPlayingWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            for(id in ids) {
+                if(!isWidgetTall(manager.getAppWidgetOptions(id))) {
+                    continue
+                }
+                val views = RemoteViews(context.packageName, R.layout.widget_now_playing_tall)
+                views.setProgressBar(R.id.track_progress, PROGRESS_MAX, permille, false)
+                manager.partiallyUpdateAppWidget(id, views)
+            }
+        }
+
         fun updateAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, NowPlayingWidgetProvider::class.java)
@@ -395,6 +504,12 @@ class NowPlayingWidgetProvider : AppWidgetProvider() {
             }
             val provider = NowPlayingWidgetProvider()
             provider.onUpdate(context, manager, ids)
+        }
+
+        private fun isWidgetTall(options: Bundle): Boolean {
+            val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            val rowSpan = options.getInt(OPTION_SEM_ROW_SPAN, 0)
+            return isTallLayout(heightDp, rowSpan)
         }
     }
 }

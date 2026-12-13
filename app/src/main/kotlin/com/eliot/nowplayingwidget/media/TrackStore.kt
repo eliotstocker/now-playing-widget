@@ -17,7 +17,9 @@ import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import com.eliot.nowplayingwidget.widget.ArtShape
 import com.eliot.nowplayingwidget.widget.DEFAULT_ART_SIZE_SCALE
+import com.eliot.nowplayingwidget.widget.DEFAULT_PROGRESS_HEIGHT_DP
 import com.eliot.nowplayingwidget.widget.DEFAULT_TEXT_SIZE_SCALE
+import com.eliot.nowplayingwidget.widget.resolveProgressHeightDp
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.io.FileOutputStream
@@ -37,11 +39,15 @@ object TrackStore {
     private const val KEY_WALLPAPER_THRESHOLD = "wallpaper_threshold"
     private const val KEY_TEXT_SIZE_SCALE = "text_size_scale"
     private const val KEY_ART_SIZE_SCALE = "art_size_scale"
+    private const val KEY_PROGRESS_HEIGHT_DP = "progress_height_dp"
     private const val KEY_ART_SHAPE = "art_shape"
     private const val KEY_CONTROL_COLOR_MODE = "control_color_mode"
     private const val KEY_SESSION_PACKAGES = "session_packages"
+    private const val KEY_DURATION_MS = "duration_ms"
+    private const val KEY_POSITION_MS = "position_ms"
     private const val ART_FILE_NAME = "last_art_src.png"
-    private const val ART_SIZE_PX = 144
+    private const val ART_SIZE_PX = 256
+    private const val COLLAPSED_ART_SIZE_PX = 144
     private const val APP_ICON_SIZE_PX = 48
     private const val MAX_SESSIONS = 4
 
@@ -50,6 +56,7 @@ object TrackStore {
     val thresholdFlow = MutableStateFlow(DEFAULT_DARK_TEXT_THRESHOLD)
     val textSizeScaleFlow = MutableStateFlow(DEFAULT_TEXT_SIZE_SCALE)
     val artSizeScaleFlow = MutableStateFlow(DEFAULT_ART_SIZE_SCALE)
+    val progressHeightDpFlow = MutableStateFlow(DEFAULT_PROGRESS_HEIGHT_DP)
     val artShapeFlow = MutableStateFlow(ArtShape.CIRCLE)
     val controlColorModeFlow = MutableStateFlow(ControlColorMode.ALBUM_ART)
 
@@ -74,7 +81,9 @@ object TrackStore {
             artist = prefs.getString(KEY_ARTIST, "") ?: "",
             packageName = prefs.getString(KEY_PACKAGE, "") ?: "",
             isPlaying = prefs.getBoolean(KEY_PLAYING, false),
-            accentColor = prefs.getInt(KEY_ACCENT_COLOR, COLOR_WHITE)
+            accentColor = prefs.getInt(KEY_ACCENT_COLOR, COLOR_WHITE),
+            durationMs = prefs.getLong(KEY_DURATION_MS, 0L),
+            positionMs = prefs.getLong(KEY_POSITION_MS, 0L)
         )
         stateFlow.value = state
         return state
@@ -141,6 +150,21 @@ object TrackStore {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putFloat(KEY_ART_SIZE_SCALE, clamped).apply()
         artSizeScaleFlow.value = clamped
+    }
+
+    fun loadProgressHeightDp(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getInt(KEY_PROGRESS_HEIGHT_DP, DEFAULT_PROGRESS_HEIGHT_DP)
+        val clamped = resolveProgressHeightDp(raw)
+        progressHeightDpFlow.value = clamped
+        return clamped
+    }
+
+    fun saveProgressHeightDp(context: Context, heightDp: Int) {
+        val clamped = resolveProgressHeightDp(heightDp)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_PROGRESS_HEIGHT_DP, clamped).apply()
+        progressHeightDpFlow.value = clamped
     }
 
     fun loadArtShape(context: Context): ArtShape {
@@ -221,6 +245,8 @@ object TrackStore {
             .putString(KEY_PACKAGE, state.packageName)
             .putBoolean(KEY_PLAYING, state.isPlaying)
             .putInt(KEY_ACCENT_COLOR, state.accentColor)
+            .putLong(KEY_DURATION_MS, state.durationMs)
+            .putLong(KEY_POSITION_MS, state.positionMs)
             .apply()
         stateFlow.value = state
 
@@ -473,20 +499,22 @@ object TrackStore {
     }
 
     private fun toGrayscaleBitmap(source: Bitmap, dimOverlay: Boolean): Bitmap {
-        val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val targetSize = min(source.width, COLLAPSED_ART_SIZE_PX).coerceAtLeast(1)
+        val output = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val matrix = ColorMatrix().apply { setSaturation(0f) }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(matrix)
             isFilterBitmap = true
         }
-        canvas.drawBitmap(source, 0f, 0f, paint)
+        val dst = RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat())
+        canvas.drawBitmap(source, null, dst, paint)
         if(dimOverlay) {
             val dimPaint = Paint().apply {
                 color = 0x66000000
                 xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
             }
-            canvas.drawRect(0f, 0f, source.width.toFloat(), source.height.toFloat(), dimPaint)
+            canvas.drawRect(0f, 0f, targetSize.toFloat(), targetSize.toFloat(), dimPaint)
         }
         return output
     }
